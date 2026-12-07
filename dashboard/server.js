@@ -1,6 +1,7 @@
 import express from 'express';
 import axios from 'axios';
 import path from 'path';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -16,10 +17,79 @@ const ORDER_SERVICE_URL = process.env.ORDER_SERVICE_URL || 'http://localhost:800
 const PAYMENT_SERVICE_URL = process.env.PAYMENT_SERVICE_URL || 'http://localhost:8004';
 
 // Middleware
-app.use(express.static('public'));
-app.use(express.json());
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
+app.use(express.json());
+app.use(express.urlencoded({ extended: false }));
+
+// ---- admin login -----------------------------------------------------------------
+// The dashboard shows orders, payments and customer ids, so it is not open to anyone who
+// can reach the port. Set ADMIN_PASSWORD in the environment; without it a random password
+// is generated once at start-up and printed to the log, never left blank.
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || crypto.randomBytes(9).toString('base64url');
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_HOURS = 8;
+const attempts = new Map();
+
+function sign(value) {
+  return crypto.createHmac('sha256', SESSION_SECRET).update(value).digest('hex');
+}
+function makeToken() {
+  const exp = Date.now() + SESSION_HOURS * 3600 * 1000;
+  return exp + '.' + sign('s' + exp);
+}
+function cookieValue(req, name) {
+  const m = new RegExp('(?:^|;\\s*)' + name + '=([^;]+)').exec(req.headers.cookie || '');
+  return m ? decodeURIComponent(m[1]) : '';
+}
+function isAuthed(req) {
+  const raw = cookieValue(req, 'ecom_admin');
+  if (!raw) return false;
+  const [exp, mac] = raw.split('.');
+  if (!exp || !mac || Number(exp) < Date.now()) return false;
+  const want = sign('s' + exp);
+  return want.length === mac.length && crypto.timingSafeEqual(Buffer.from(want), Buffer.from(mac));
+}
+function passwordOk(given) {
+  if (typeof given !== 'string' || !given) return false;
+  const a = crypto.createHash('sha256').update(given).digest();
+  const b = crypto.createHash('sha256').update(ADMIN_PASSWORD).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+function tooMany(ip) {
+  const now = Date.now();
+  const list = (attempts.get(ip) || []).filter((t) => now - t < 15 * 60 * 1000);
+  list.push(now);
+  attempts.set(ip, list);
+  return list.length > 10;
+}
+
+app.get('/login', (req, res) => {
+  if (isAuthed(req)) return res.redirect('/');
+  res.render('login', { error: req.query.bad ? 'Wrong password.' : '' });
+});
+
+app.post('/auth', (req, res) => {
+  const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || '';
+  if (tooMany(ip)) return res.status(429).render('login', { error: 'Too many attempts. Try again in 15 minutes.' });
+  if (!passwordOk(req.body && req.body.password)) return res.redirect('/login?bad=1');
+  res.setHeader('Set-Cookie', 'ecom_admin=' + encodeURIComponent(makeToken()) +
+    '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + SESSION_HOURS * 3600);
+  res.redirect('/');
+});
+
+app.post('/logout', (req, res) => {
+  res.setHeader('Set-Cookie', 'ecom_admin=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
+  res.redirect('/login');
+});
+
+// Everything except the login page, the login POST and the health probe needs a session.
+app.use((req, res, next) => {
+  if (req.path === '/health' || req.path === '/login' || req.path === '/auth') return next();
+  if (isAuthed(req)) return next();
+  if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'Please sign in.' });
+  return res.redirect('/login');
+});
 
 // Helper function to make API calls with error handling
 async function apiCall(url, method = 'GET', data = null) {
