@@ -495,3 +495,12 @@ To further enhance this platform:
 **Author:** Manus AI  
 **Last Updated:** December 2024  
 **Version:** 1.0.0
+
+## Dashboard login
+
+The dashboard shows orders, payments and customer ids, so it is no longer open to anyone who can reach the port.
+
+- Set `ADMIN_PASSWORD` in the dashboard's environment. Without it, a random password is generated at start-up and printed once in the log.
+- `/login` takes the password; the session cookie is HttpOnly, SameSite=Strict, signed with HMAC, and lasts 8 hours.
+- Every page and every `/api/*` route needs the session; `/health` stays open for probes.
+- Ten wrong passwords from one address in 15 minutes and login stops answering for that address.
