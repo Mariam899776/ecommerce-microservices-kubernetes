@@ -3,7 +3,9 @@ Payment Service - Microservice for payment processing
 Provides REST API for payment confirmation and processing (fake payments)
 """
 
-from fastapi import FastAPI, HTTPException, Query
+import os
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import List, Optional, Dict
@@ -18,13 +20,28 @@ app = FastAPI(
 )
 
 # CORS middleware for cross-service communication
+# Only origins listed in ALLOWED_ORIGINS may call this service from a browser.
+# The dashboard talks to it server to server, so the normal value is empty.
+ALLOWED_ORIGINS = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Shared key for this service. Set PAYMENTS_API_KEY here and in the dashboard.
+# With it empty the service runs open, which is only for a local demo.
+API_KEY = os.environ.get("PAYMENTS_API_KEY", "")
+
+
+def require_key(x_api_key: str | None = Header(default=None)):
+    if not API_KEY:
+        return
+    if x_api_key != API_KEY:
+        raise HTTPException(401, "missing or wrong api key")
+
 
 # In-memory database for payments
 # Structure: {payment_id: {order_id, user_id, amount, status, method, created_at, updated_at}}
@@ -82,7 +99,7 @@ def health_check():
         "timestamp": datetime.utcnow().isoformat()
     }
 
-@app.post("/payments", response_model=Payment)
+@app.post("/payments", response_model=Payment, dependencies=[Depends(require_key)])
 def process_payment(payment_request: ProcessPaymentRequest):
     """Process a payment for an order"""
     payment_id = generate_payment_id()
@@ -108,7 +125,7 @@ def process_payment(payment_request: ProcessPaymentRequest):
     
     return payment
 
-@app.get("/payments/{payment_id}", response_model=Payment)
+@app.get("/payments/{payment_id}", response_model=Payment, dependencies=[Depends(require_key)])
 def get_payment(payment_id: str):
     """Get a specific payment by ID"""
     if payment_id not in payments:
@@ -116,7 +133,7 @@ def get_payment(payment_id: str):
     
     return payments[payment_id]
 
-@app.get("/payments", response_model=List[Payment])
+@app.get("/payments", response_model=List[Payment], dependencies=[Depends(require_key)])
 def list_payments(
     order_id: Optional[int] = Query(None),
     user_id: Optional[str] = Query(None),
@@ -151,7 +168,7 @@ def list_payments(
     # Apply pagination
     return filtered_payments[skip:skip + limit]
 
-@app.put("/payments/{payment_id}/status", response_model=Payment)
+@app.put("/payments/{payment_id}/status", response_model=Payment, dependencies=[Depends(require_key)])
 def update_payment_status(payment_id: str, status_update: PaymentStatusUpdate):
     """Update the status of a payment"""
     if payment_id not in payments:
@@ -163,7 +180,7 @@ def update_payment_status(payment_id: str, status_update: PaymentStatusUpdate):
     
     return payment
 
-@app.post("/payments/{payment_id}/refund", response_model=Payment)
+@app.post("/payments/{payment_id}/refund", response_model=Payment, dependencies=[Depends(require_key)])
 def refund_payment(payment_id: str):
     """Refund a payment"""
     if payment_id not in payments:
@@ -179,7 +196,7 @@ def refund_payment(payment_id: str):
     
     return payment
 
-@app.get("/payments/order/{order_id}")
+@app.get("/payments/order/{order_id}", dependencies=[Depends(require_key)])
 def get_order_payment(order_id: int):
     """Get payment information for a specific order"""
     order_payments = [p for p in payments.values() if p["order_id"] == order_id]
@@ -190,7 +207,7 @@ def get_order_payment(order_id: int):
     # Return the most recent payment for the order
     return max(order_payments, key=lambda x: x["created_at"])
 
-@app.get("/payments/user/{user_id}")
+@app.get("/payments/user/{user_id}", dependencies=[Depends(require_key)])
 def get_user_payments(user_id: str):
     """Get all payments for a specific user"""
     user_payments = [p for p in payments.values() if p["user_id"] == user_id]
@@ -200,7 +217,7 @@ def get_user_payments(user_id: str):
     
     return user_payments
 
-@app.get("/payments/{payment_id}/status")
+@app.get("/payments/{payment_id}/status", dependencies=[Depends(require_key)])
 def get_payment_status(payment_id: str):
     """Get the status of a payment"""
     if payment_id not in payments:

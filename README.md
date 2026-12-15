@@ -513,6 +513,15 @@ bash scripts/test-api.sh
 
 A shell script that starts the services and walks the main flow: create a product, add it to a cart, place an order, pay for it.
 
+## Service authentication
+
+The dashboard has a password and a signed session cookie, so its pages are not open to anyone
+who finds the port. The four services behind it are meant to be reached only by the dashboard,
+so they now ask for a shared key: set `PAYMENTS_API_KEY` in the payment service and in the
+dashboard, and the payment routes refuse a request without the `X-API-Key` header. With the
+variable empty the services run open, which is only for a local demo. Each service also takes
+`ALLOWED_ORIGINS`, which is empty by default because nothing calls them from a browser.
+
 ## How this was built
 
 I chose the idea, wrote the requirements and decided what shipped.

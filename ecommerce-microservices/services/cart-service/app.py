@@ -3,6 +3,8 @@ Cart Service - Microservice for shopping cart management
 Provides REST API for cart operations (add, remove, view items)
 """
 
+import os
+
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -17,10 +19,13 @@ app = FastAPI(
 )
 
 # CORS middleware for cross-service communication
+# Only origins listed in ALLOWED_ORIGINS may call this service from a browser.
+# The dashboard talks to it server to server, so the normal value is empty.
+ALLOWED_ORIGINS = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )

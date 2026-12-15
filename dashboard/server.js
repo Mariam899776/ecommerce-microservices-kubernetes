@@ -94,7 +94,8 @@ app.use((req, res, next) => {
 // Helper function to make API calls with error handling
 async function apiCall(url, method = 'GET', data = null) {
   try {
-    const config = { method, url };
+    const config = { method, url, headers: {} };
+    if (process.env.PAYMENTS_API_KEY) config.headers['X-API-Key'] = process.env.PAYMENTS_API_KEY;
     if (data) config.data = data;
     const response = await axios(config);
     return { success: true, data: response.data };
