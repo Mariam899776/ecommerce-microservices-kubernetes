@@ -504,3 +504,19 @@ The dashboard shows orders, payments and customer ids, so it is no longer open t
 - `/login` takes the password; the session cookie is HttpOnly, SameSite=Strict, signed with HMAC, and lasts 8 hours.
 - Every page and every `/api/*` route needs the session; `/health` stays open for probes.
 - Ten wrong passwords from one address in 15 minutes and login stops answering for that address.
+
+## Tests
+
+```bash
+bash scripts/test-api.sh
+```
+
+A shell script that starts the services and walks the main flow: create a product, add it to a cart, place an order, pay for it.
+
+## How this was built
+
+I chose the idea, wrote the requirements and decided what shipped.
+An AI assistant wrote a large part of the code with me, including most of the first drafts.
+I reviewed every file, ran the app and the tests, and fixed what broke.
+When something did not match what I wanted, I changed it or had it redone.
+The limits above are things I ran into while testing, not guesses.
