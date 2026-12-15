@@ -522,6 +522,10 @@ dashboard, and the payment routes refuse a request without the `X-API-Key` heade
 variable empty the services run open, which is only for a local demo. Each service also takes
 `ALLOWED_ORIGINS`, which is empty by default because nothing calls them from a browser.
 
+## Architecture
+
+![Architecture](docs/architecture.png)
+
 ## How this was built
 
 I chose the idea, wrote the requirements and decided what shipped.
