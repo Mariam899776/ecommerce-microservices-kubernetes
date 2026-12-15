@@ -31,6 +31,8 @@ const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toSt
 const SESSION_HOURS = 8;
 const attempts = new Map();
 
+// The session cookie is the expiry time plus a signature made with the server secret,
+// so it cannot be edited in the browser and no session table is needed.
 function sign(value) {
   return crypto.createHmac('sha256', SESSION_SECRET).update(value).digest('hex');
 }
@@ -50,6 +52,7 @@ function isAuthed(req) {
   const want = sign('s' + exp);
   return want.length === mac.length && crypto.timingSafeEqual(Buffer.from(want), Buffer.from(mac));
 }
+// Compared through a hash so the check takes the same time whatever was typed.
 function passwordOk(given) {
   if (typeof given !== 'string' || !given) return false;
   const a = crypto.createHash('sha256').update(given).digest();
