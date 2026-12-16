@@ -3,7 +3,10 @@ Payment Service - Microservice for payment processing
 Provides REST API for payment confirmation and processing (fake payments)
 """
 
+import json
 import os
+import urllib.error
+import urllib.request
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -65,7 +68,8 @@ class PaymentMethod(str, Enum):
 class ProcessPaymentRequest(BaseModel):
     order_id: int
     user_id: str
-    amount: float
+    # Any amount in the request body is ignored: the order service knows what the order
+    # costs, so the field is not part of the model.
     method: PaymentMethod
     card_last_four: Optional[str] = None
 
@@ -82,6 +86,25 @@ class Payment(BaseModel):
 
 class PaymentStatusUpdate(BaseModel):
     status: PaymentStatus
+
+# The order service owns what an order costs, so the amount is read from it instead of
+# from the request body.
+ORDER_SERVICE_URL = os.environ.get("ORDER_SERVICE_URL", "http://order-service:8003")
+
+
+def order_totals(order_id: int) -> dict:
+    """Read the order's own total and owner from the order service."""
+    url = f"{ORDER_SERVICE_URL.rstrip('/')}/orders/{order_id}"
+    try:
+        with urllib.request.urlopen(url, timeout=5) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            raise HTTPException(404, "Order not found") from exc
+        raise HTTPException(502, "The order service could not answer") from exc
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise HTTPException(502, "Could not read the order from the order service") from exc
+
 
 # Helper functions
 def generate_payment_id():
@@ -101,7 +124,14 @@ def health_check():
 
 @app.post("/payments", response_model=Payment, dependencies=[Depends(require_key)])
 def process_payment(payment_request: ProcessPaymentRequest):
-    """Process a payment for an order"""
+    """Process a payment for an order, for the amount the order service reports"""
+    order = order_totals(payment_request.order_id)
+    if order.get("user_id") and str(order["user_id"]) != str(payment_request.user_id):
+        raise HTTPException(409, "That order belongs to another customer")
+    try:
+        amount = round(float(order["total_price"]), 2)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(502, "The order service did not return a total") from exc
     payment_id = generate_payment_id()
     
     # Simulate payment processing - in real world, integrate with payment gateway
@@ -113,7 +143,7 @@ def process_payment(payment_request: ProcessPaymentRequest):
         "payment_id": payment_id,
         "order_id": payment_request.order_id,
         "user_id": payment_request.user_id,
-        "amount": payment_request.amount,
+        "amount": amount,
         "status": PaymentStatus.COMPLETED.value if success else PaymentStatus.FAILED.value,
         "method": payment_request.method.value,
         "card_last_four": payment_request.card_last_four,

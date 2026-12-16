@@ -59,6 +59,15 @@ function passwordOk(given) {
   const b = crypto.createHash('sha256').update(ADMIN_PASSWORD).digest();
   return crypto.timingSafeEqual(a, b);
 }
+// The address the proxy in front of the dashboard appended. A caller can type anything
+// into x-forwarded-for, and the proxy puts the real address at the end, so only the last
+// entry is used.
+function clientIp(req) {
+  const parts = String(req.headers['x-forwarded-for'] || '').split(',').map((p) => p.trim()).filter(Boolean);
+  if (parts.length) return parts[parts.length - 1];
+  return req.socket.remoteAddress || '';
+}
+
 function tooMany(ip) {
   const now = Date.now();
   const list = (attempts.get(ip) || []).filter((t) => now - t < 15 * 60 * 1000);
@@ -73,7 +82,7 @@ app.get('/login', (req, res) => {
 });
 
 app.post('/auth', (req, res) => {
-  const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || '';
+  const ip = clientIp(req);
   if (tooMany(ip)) return res.status(429).render('login', { error: 'Too many attempts. Try again in 15 minutes.' });
   if (!passwordOk(req.body && req.body.password)) return res.redirect('/login?bad=1');
   res.setHeader('Set-Cookie', 'ecom_admin=' + encodeURIComponent(makeToken()) +

@@ -9,6 +9,9 @@ from pydantic import BaseModel
 from typing import List, Optional
 import sqlite3
 import os
+import json
+import urllib.error
+import urllib.request
 from datetime import datetime
 from enum import Enum
 
@@ -46,12 +49,14 @@ class OrderStatus(str, Enum):
 class OrderItem(BaseModel):
     product_id: int
     quantity: int
-    price: float
+    # The price the browser sent is kept only for reference: the total is built from the
+    # catalog, so a client cannot set what it pays.
+    price: Optional[float] = None
 
 class CreateOrderRequest(BaseModel):
     user_id: str
     items: List[OrderItem]
-    total_price: float
+    # Any total_price in the request body is ignored, so the field is not part of the model.
     shipping_address: str
 
 class Order(BaseModel):
@@ -92,6 +97,25 @@ def init_db():
 # Initialize database on startup
 init_db()
 
+# Where the prices come from. The catalog service owns them, so an order total is built
+# from the catalog and never from the request body.
+CATALOG_URL = os.getenv("CATALOG_URL", "http://catalog-service:8001")
+
+
+def catalog_price(product_id: int) -> float:
+    """Read one product's price from the catalog service."""
+    url = f"{CATALOG_URL.rstrip('/')}/products/{product_id}"
+    try:
+        with urllib.request.urlopen(url, timeout=5) as response:
+            product = json.loads(response.read().decode("utf-8"))
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="Could not read the product from the catalog service") from exc
+    price = product.get("price")
+    if price is None:
+        raise HTTPException(status_code=502, detail="The catalog service did not return a price")
+    return float(price)
+
+
 # Helper functions
 def get_db_connection():
     """Get SQLite database connection"""
@@ -118,13 +142,25 @@ def health_check():
 
 @app.post("/orders", response_model=Order)
 def create_order(order_request: CreateOrderRequest):
-    """Create a new order"""
-    import json
-    
+    """Create a new order, priced from the catalog"""
+    if not order_request.items:
+        raise HTTPException(status_code=400, detail="An order needs at least one item")
+
+    # Price every line from the catalog and add the money up in cents, so the total is
+    # the server's own number whatever the request body said.
+    items = []
+    total_cents = 0
+    for item in order_request.items:
+        if item.quantity < 1:
+            raise HTTPException(status_code=400, detail="Item quantity must be at least 1")
+        price = catalog_price(item.product_id)
+        total_cents += int(round(price * 100)) * item.quantity
+        items.append({"product_id": item.product_id, "quantity": item.quantity, "price": price})
+
     conn = get_db_connection()
     cursor = conn.cursor()
     
-    items_json = json.dumps([item.dict() for item in order_request.items])
+    items_json = json.dumps(items)
     
     cursor.execute("""
         INSERT INTO orders (user_id, items, total_price, status, shipping_address)
@@ -132,7 +168,7 @@ def create_order(order_request: CreateOrderRequest):
     """, (
         order_request.user_id,
         items_json,
-        order_request.total_price,
+        total_cents / 100,
         OrderStatus.PENDING.value,
         order_request.shipping_address
     ))
