@@ -1,15 +1,17 @@
 name: CI
+
 on:
   push:
     branches: [main]
   pull_request:
+
 jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        service: [payment-service, order-service]
+        service: [catalog-service, cart-service, order-service, payment-service]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
