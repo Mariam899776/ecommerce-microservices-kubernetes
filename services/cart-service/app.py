@@ -7,7 +7,7 @@ import os
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import List, Optional, Dict
 from datetime import datetime
 import uuid
@@ -42,7 +42,9 @@ class CartItem(BaseModel):
 
 class AddToCartRequest(BaseModel):
     product_id: int
-    quantity: int = 1
+    # One line has to be at least one unit: a quantity of zero or below would let a
+    # request take money off a cart instead of adding it.
+    quantity: int = Field(1, ge=1)
     price: float
 
 class UpdateCartItemRequest(BaseModel):
@@ -67,8 +69,11 @@ def get_or_create_cart(user_id: str) -> dict:
     return carts[user_id]
 
 def calculate_total(items: List[dict]) -> float:
-    """Calculate total price of items in cart"""
-    return sum(item["price"] * item["quantity"] for item in items)
+    """Calculate total price of items in cart, rounded to whole cents"""
+    # Prices are floats, so three items at 0.10 add up to 0.30000000000000004 and a
+    # checkout page would show that number to a customer. Money is rounded once, at
+    # the end, the way the order service does it.
+    return round(sum(item["price"] * item["quantity"] for item in items), 2)
 
 # API Endpoints
 
